@@ -59,6 +59,9 @@ class GraderEdgeTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(fields=fields):
                 self.assertEqual(await decide({**unknown, **fields}), (400, {"error": code}))
 
+        verdict = event(2, "ANALYST_VERDICT", ref_seq=0, verdict="LEGIT")
+        self.assertEqual(await decide(verdict), (400, {"error": "INVALID_FIELD"}))
+
         self.assertEqual(nights["test"].session.balances, {"A-1": 100, "A-2": 0})
         paid = await decide(unknown)
         self.assertEqual(paid[1]["balance_after"], 90)

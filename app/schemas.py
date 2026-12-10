@@ -211,7 +211,7 @@ class BeneficiaryAdd(CustomerEvent):
 
 class AnalystVerdict(Event):
     type: Literal["ANALYST_VERDICT"]
-    ref_seq: int
+    ref_seq: PositiveInt
     verdict: Literal["FRAUD", "LEGIT"]
 
 
