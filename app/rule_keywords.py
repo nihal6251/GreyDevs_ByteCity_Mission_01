@@ -26,8 +26,8 @@ NAMED_FIELDS = (
     ("event.beneficiary.account_id", r"beneficiary(?:'s)? account (?:id|identifier|number)"),
     ("event.beneficiary.bank", r"beneficiary(?:'s)? bank"),
     ("event.beneficiary.name", r"beneficiary(?:'s)? name"),
-    ("event.customer.account_age_days", r"account.*(?:age|days old)|days since .*account .*opened|account (?:older|younger)|account has been open"),
-    ("event.customer.last_active_days", r"days.*(?:inactive|dormant|last active)|last active.*days|(?:inactive|dormant).*days|days since .*last activ"),
+    ("event.customer.account_age_days", r"account.*(?:age|days (?:or (?:more|less) )?old)|days since .*account .*opened|account (?:older|younger|was opened)|account has been open"),
+    ("event.customer.last_active_days", r"days.*(?:inactive|dormant|last active)|last active.*days|(?:inactive|dormant|not been active).*days|days since .*last activ"),
     ("event.customer.avg_monthly_out", r"(?:monthly (?:average|avg)|average monthly).*(?:outgoing|spend|outflow)|(?:average|typical) monthly outgoing"),
     ("event.customer.home_geo", r"(?:customer(?:'s)? )?(?:home|usual) (?:city|district|location|geo)"),
     ("event.customer.age_band", r"age (?:band|group|range)|\baged?\b"),
@@ -187,7 +187,7 @@ def lookup_fact(phrase: str) -> str | None:
     if re.search(r"\b(?:risk score|risk rating|fraud score)\b", phrase):
         return None
     elapsed = re.search(r"\b(?:since|ago|elapsed|minutes? from|how long)\b", phrase)
-    if elapsed and re.search(r"(?:added|saved|addition|adding).*(?:beneficiary|payee)|beneficiary add", phrase):
+    if elapsed and re.search(r"(?:added|saved|addition|adding).*(?:beneficiary|payee)|(?:beneficiary|payee).*(?:added|saved)|beneficiary add", phrase):
         return "counterparty.mins_since_beneficiary_add"
 
     window_match = WINDOW.search(phrase)
@@ -211,7 +211,7 @@ def lookup_fact(phrase: str) -> str | None:
         if "memo" in phrase and re.search(r"\btransfer", phrase):
             return "f.last_out_memo" if re.search(r"cash[ -]?out", phrase) else "f.last_memo"
 
-    if re.search(r"\b(?:percent|percentage|%)", phrase) and re.search(r"month.*(?:avg|average)|average.*month", phrase):
+    if re.search(r"\b(?:percent|percentage)\b|%", phrase) and re.search(r"month.*(?:avg|average)|average.*month", phrase):
         return "txn.amount_pct_of_monthly_avg"
     if re.search(r"\b(?:confirmed|identified|flagged|known)\b.*\b(?:fraud(?:ster|ulent)?|analysts)\b|"
                  r"\b(?:fraud(?:ster|ulent)?|analysts)\b.*\b(?:confirmed|identified)\b", phrase):
@@ -219,14 +219,14 @@ def lookup_fact(phrase: str) -> str | None:
     if re.search(r"first (?:paid|payment)|first seen", phrase) and re.search(r"\bdays?\b|\bago\b", phrase):
         return "counterparty.first_seen_days"
     if re.search(r"\b(?:payee|recipient|counterparty)\b", phrase) and re.search(
-        r"\b(?:new|never (?:been )?paid|not paid before|first.time)\b", phrase
+        r"\b(?:new|never (?:been )?paid|not (?:been )?paid before|first.time)\b", phrase
     ):
         return "counterparty.is_new"
     if re.search(r"\b(?:available|spendable) balance\b|what .*could .*spend|balance (?:before|of)", phrase):
         return "account.balance"
     if re.search(r"\b(?:dhaka (?:clock|time|hour)|(?:local|transaction|payment|the|this) hour|hour (?:in|of)|hour .*dhaka|hour of day)\b", phrase):
         return "txn.hour"
-    if re.search(r"\b(?:matches?|same as|equals?|different from|outside|in|at|from)\b.*\b(?:their|customer(?:'s)?) (?:home|usual) (?:city|district|location|geo)\b", phrase):
+    if re.search(r"\b(?:matches?|same as|equals?|different from|outside|away from|in|at|from)\b.*\b(?:their|customer(?:'s)?) (?:home|usual) (?:city|district|location|geo)\b", phrase):
         return "txn.geo_is_home"
     if phrase.strip() in ("balance", "account balance", "this account's balance", "the account's balance"):
         return "account.balance"

@@ -62,14 +62,22 @@ def transfer(seq, amount, *, session="test"):
 
 
 async def decide(payload):
+    return await post_body(json.dumps(payload).encode())
+
+
+async def post_body(*chunks, delay=0):
     scope = {
         "type": "http", "method": "POST", "path": "/decide", "headers": [],
         "query_string": b"",
     }
     messages = []
+    parts = iter(enumerate(chunks))
 
     async def receive():
-        return {"type": "http.request", "body": json.dumps(payload).encode()}
+        if delay:
+            await asyncio.sleep(delay)
+        index, chunk = next(parts)
+        return {"type": "http.request", "body": chunk, "more_body": index < len(chunks) - 1}
 
     async def send(message):
         messages.append(message)

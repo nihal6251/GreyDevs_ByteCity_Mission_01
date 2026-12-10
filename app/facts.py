@@ -64,12 +64,12 @@ class Feature:
         if key is None:
             return None
 
-        cutoff = event.ts - timedelta(minutes=self.minutes) if self.minutes is not None else None
+        window = timedelta(minutes=self.minutes) if self.minutes is not None else None
         candidates: Iterable[Event] = reversed(history.values())
         if self.include_current:
             candidates = chain((event,), candidates)
 
-        matches = self._matches(candidates, key, cutoff)
+        matches = self._matches(candidates, key, event, window)
         if self.operation == "latest":
             latest = next(matches, None)
             return event_field(latest, self.value) if latest is not None else None
@@ -88,9 +88,9 @@ class Feature:
             return sum(numbers)
         return max(numbers, default=None)
 
-    def _matches(self, candidates, key, cutoff):
+    def _matches(self, candidates, key, event, window):
         for candidate in candidates:
-            if cutoff is not None and candidate.ts < cutoff:
+            if window is not None and event.ts - candidate.ts > window:
                 break
             if (
                 candidate.type in self.types

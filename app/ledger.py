@@ -4,7 +4,6 @@ from typing import Any
 
 from .facts import Facts
 from .rule_engine import CompiledRuleset, RuleDecision
-from .rule_parser import CompilationError
 from .schemas import (
     AnalystVerdict,
     Event,
@@ -42,6 +41,7 @@ def internal_recipient(event: MoneyEvent) -> str | None:
 class Session:
     config: SessionConfig
     balances: dict[str, int] = field(init=False)
+    account_owners: dict[str, str] = field(init=False)
     ruleset: CompiledRuleset = field(init=False)
     history: dict[int, Event] = field(default_factory=dict)
     holds_by_hour: dict[datetime, int] = field(default_factory=dict)
@@ -53,15 +53,21 @@ class Session:
         self.balances = {
             account.account_id: account.balance for account in self.config.accounts
         }
+        self.account_owners = {
+            account.account_id: account.customer_id for account in self.config.accounts
+        }
         self.ruleset = CompiledRuleset(self.config.rules.default)
 
-    def knows_accounts(self, event: Event) -> bool:
+    def account_error(self, event: Event) -> str | None:
         if not isinstance(event, MoneyEvent):
-            return True
+            return None
+        owner = self.account_owners.get(event.account_id)
         recipient = internal_recipient(event)
-        return event.account_id in self.balances and (
-            recipient is None or recipient in self.balances
-        )
+        if owner is None or (recipient is not None and recipient not in self.balances):
+            return "UNKNOWN_ACCOUNT"
+        if owner != event.customer.id or recipient == event.account_id:
+            return "INVALID_FIELD"
+        return None
 
     def apply(self, event: Event) -> EventResult:
         if isinstance(event, SessionStart):
@@ -81,7 +87,7 @@ class Session:
     def install_rules(self, ruleset: Ruleset) -> EventResult:
         try:
             compiled = CompiledRuleset.from_ruleset(ruleset)
-        except CompilationError:
+        except (ValueError, RecursionError):
             return 422, {"error": "COMPILATION_FAILED"}
         self.ruleset = compiled
         return 200, decision_body("ACK")

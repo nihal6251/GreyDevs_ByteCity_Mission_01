@@ -1,8 +1,9 @@
 import json
 from dataclasses import dataclass, field
+from time import monotonic
 
 from .facts import Facts
-from .rule_parser import CompiledRule, compile_rule
+from .rule_parser import COMPILATION_BUDGET_SECONDS, CompiledRule, compile_rule
 from .schemas import Decision, RuleDefault, Ruleset
 
 
@@ -28,7 +29,8 @@ class CompiledRuleset:
     @classmethod
     def from_ruleset(cls, ruleset: Ruleset) -> "CompiledRuleset":
         ordered = sorted(ruleset.rules, key=lambda rule: (rule.priority, rule.id))
-        rules = tuple(compile_rule(rule) for rule in ordered if rule.enabled)
+        deadline = monotonic() + COMPILATION_BUDGET_SECONDS
+        rules = tuple(compile_rule(rule, deadline) for rule in ordered if rule.enabled)
         keywords = tuple(dict.fromkeys(
             keyword for rule in rules for keyword in rule.condition.keywords()
         ))

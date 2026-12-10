@@ -80,9 +80,19 @@ class SessionConfig(RequestModel):
     night_start: Timestamp
     night_end: Timestamp
     hold_capacity_per_hour: NonnegativeInt
-    gap_timeout_ms: PositiveInt
+    gap_timeout_ms: Annotated[int, Field(gt=0, le=1500)]
     accounts: list[Account]
     rules: Ruleset
+
+    @model_validator(mode="after")
+    def check_configuration(self) -> "SessionConfig":
+        if self.night_end < self.night_start:
+            raise ValueError("night_end precedes night_start")
+        if len({account.account_id for account in self.accounts}) != len(self.accounts):
+            raise ValueError("Duplicate opening account")
+        if len({account.customer_id for account in self.accounts}) != len(self.accounts):
+            raise ValueError("A customer has more than one opening account")
+        return self
 
 
 class SessionStart(Event):

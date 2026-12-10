@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .ledger import EventResult, Session
-from .schemas import Event
+from .schemas import Event, SessionEnd
 
 
 @dataclass
@@ -45,8 +45,8 @@ class Night:
             if pending.payload != payload:
                 return 409, {"error": "PAYLOAD_MISMATCH"}
         else:
-            if not self.session.knows_accounts(event):
-                return 400, {"error": "UNKNOWN_ACCOUNT"}
+            if error := self.event_error(event):
+                return 400, {"error": error}
             loop = asyncio.get_running_loop()
             pending = PendingEvent(
                 event, payload,
@@ -58,6 +58,12 @@ class Night:
 
         # Multiple deliveries can share this result even if one caller disconnects.
         return await asyncio.shield(pending.response)
+
+    def event_error(self, event: Event) -> str | None:
+        last = next(reversed(self.session.history.values()), None)
+        if last is not None and (isinstance(last, SessionEnd) or event.ts <= last.ts):
+            return "INVALID_FIELD"
+        return self.session.account_error(event)
 
     def drain(self) -> None:
         if self.gap_timer is not None:
@@ -74,10 +80,23 @@ class Night:
                 if oldest.deadline > loop.time():
                     self.gap_timer = loop.call_at(oldest.deadline, self.drain)
                     return
-                self.next_seq = min(self.pending)
+                candidate_seq = min(self.pending)
+                candidate = self.pending[candidate_seq]
+                if error := self.event_error(candidate.event):
+                    self.pending.pop(candidate_seq)
+                    candidate.response.set_result((400, {"error": error}))
+                else:
+                    self.next_seq = candidate_seq
                 continue
 
+            if error := self.event_error(ready.event):
+                ready.response.set_result((400, {"error": error}))
+                continue
             result = self.session.apply(ready.event)
             self.completed[self.next_seq] = CompletedEvent(ready.payload, result)
             self.next_seq += 1
             ready.response.set_result(result)
+            if isinstance(ready.event, SessionEnd):
+                for later in self.pending.values():
+                    later.response.set_result((400, {"error": "INVALID_FIELD"}))
+                self.pending.clear()

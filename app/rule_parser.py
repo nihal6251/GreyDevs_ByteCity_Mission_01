@@ -2,6 +2,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
+from time import monotonic
 from typing import Iterator
 
 from .rule_keywords import MODES, RAILS, SEGMENTS, enum_value, lookup_fact
@@ -93,7 +94,7 @@ OUTCOMES = {
     "dormant reactivation": "DORMANT_REACTIVATION",
     "no fraud reason": "NONE",
 }
-ACTION = re.compile(r"\b(approve|hold|decline)(?=\s+(?:it\b|the (?:payment|transaction|event)\b|as\b|with\b))")
+ACTION = re.compile(r"\b(approve|hold|decline)(?=\s+(?:it\b|the (?:payment|transaction|event|transfer)\b|for the analysts\b|as\b|with\b))")
 REASON = re.compile(r"\bas\s+(?:an? )?(account takeover|mule activity|social engineering scam|card testing|dormant reactivation)\b|\b(with no fraud reason)\b")
 STOP = re.compile(r"\b(?:don't|do not) check any further rules\b")
 CONTINUE = re.compile(r"\bkeep checking the rest\b")
@@ -108,7 +109,15 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def compile_rule(rule: Rule) -> CompiledRule:
+MAX_RULE_CHARACTERS = 8192
+COMPILATION_BUDGET_SECONDS = 2
+
+
+def compile_rule(rule: Rule, deadline: float | None = None) -> CompiledRule:
+    if deadline is None:
+        deadline = monotonic() + COMPILATION_BUDGET_SECONDS
+    if len(rule.text) > MAX_RULE_CHARACTERS or monotonic() >= deadline:
+        raise CompilationError(f"Compilation budget exceeded for rule {rule.id}")
     values: list[str] = []
 
     def protect(match: re.Match[str]) -> str:
@@ -117,6 +126,7 @@ def compile_rule(rule: Rule) -> CompiledRule:
             value = json.loads('"' + quoted[1:-1] + '"')
         except ValueError:
             value = quoted[1:-1]
+        value.encode("utf-8")
         values.append(value)
         return f"§{len(values) - 1}§"
 
@@ -139,7 +149,7 @@ def compile_rule(rule: Rule) -> CompiledRule:
         condition_text = TRAILER.split(after[trigger.end():], maxsplit=1)[0]
     condition_text = re.sub(r"^(?:if|when(?:ever)?|provided that|in the event that|because)\s+", "", condition_text)
 
-    condition = ConditionParser(values).parse(condition_text)
+    condition = ConditionParser(values, deadline).parse(condition_text)
     if condition is None:
         raise CompilationError(f"Unsupported condition in rule {rule.id}")
     outcome = action.group(1).upper()
@@ -238,11 +248,14 @@ def has_spoken_pause(separator: str) -> bool:
 
 
 class ConditionParser:
-    def __init__(self, strings: list[str]):
+    def __init__(self, strings: list[str], deadline: float):
         self.strings = strings
+        self.deadline = deadline
         self.parsed: dict[str, Condition | None] = {}
 
     def parse(self, fragment: str) -> Condition | None:
+        if monotonic() >= self.deadline:
+            raise CompilationError("Compilation budget exceeded")
         fragment = clean_condition(fragment)
         if fragment not in self.parsed:
             self.parsed[fragment] = self._parse(fragment)
@@ -375,7 +388,11 @@ class ConditionParser:
             # Keep qualifiers on the quantity while removing the comparison amount.
             prefix = re.sub(r"\b(?:is|was|are|equals?)\s*$", "", fragment[:start]).strip()
             subject = f"{prefix} {fragment[end:].strip()}".strip()
-            keyword = lookup_fact(subject) or lookup_fact(fragment) or lookup_fact(prefix)
+            full_keyword = lookup_fact(fragment)
+            if full_keyword == "txn.amount_pct_of_monthly_avg":
+                keyword = full_keyword
+            else:
+                keyword = lookup_fact(subject) or full_keyword or lookup_fact(prefix)
             return Comparison(keyword, operator, value)
         return None
 
@@ -384,7 +401,8 @@ class ConditionParser:
         text = re.sub(r"^(?:the )?(?:number|string|boolean|value)\s+", "", text)
         quoted = QUOTED.fullmatch(text)
         if quoted:
-            return self.strings[int(quoted.group(1))]
+            index = int(quoted.group(1))
+            return self.strings[index] if index < len(self.strings) else INVALID
         if text in ("true", "false", "null"):
             return {"true": True, "false": False, "null": None}[text]
         number = re.fullmatch(
@@ -432,7 +450,7 @@ class ConditionParser:
             "counterparty.is_new", "counterparty.confirmed_fraud", "txn.geo_is_home",
         )
         if explicit_boolean and not (PREFIX_NUMBER.search(fragment) or POSTFIX_NUMBER.search(fragment)):
-            negative = re.search(r"\b(?:not new|already paid|not confirmed|different from|outside|not (?:in|at))\b", fragment)
+            negative = re.search(r"\b(?:not new|already paid|not confirmed|different from|outside|away from|not (?:in|at|from))\b", fragment)
             return Comparison(keyword, "eq", negative is None)
 
         event_type = re.fullmatch(
